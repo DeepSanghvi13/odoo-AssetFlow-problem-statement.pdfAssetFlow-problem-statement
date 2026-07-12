@@ -5,12 +5,13 @@ import { useAssetStore, DashboardWidget, Asset } from '@/store/useAssetStore';
 import { AreaChart, Area, XAxis, YAxis, Tooltip, ResponsiveContainer, PieChart, Pie, Cell } from 'recharts';
 import { 
   Sparkles, CheckCircle, Database, ShieldAlert, AlertTriangle, 
-  Settings, Check, BookOpen, ToggleLeft, ArrowRightLeft, FileCheck, Hammer, HelpCircle, X
+  Settings, Check, BookOpen, ToggleLeft, ArrowRightLeft, FileCheck, Hammer, HelpCircle, X, PlusCircle
 } from 'lucide-react';
 import OfficeMap3D from './OfficeMap3D';
 import JarvisOrb from './JarvisOrb';
 import BookingCalendar from './BookingCalendar';
 import AssetPassport from './AssetPassport';
+import AssetRegistrationForm from './AssetRegistrationForm';
 import QRScanner from './QRScanner';
 import MaintenanceKanban from './MaintenanceKanban';
 import ExtraModules from './ExtraModules';
@@ -30,6 +31,7 @@ export default function DashboardView({ activeTab }: DashboardViewProps) {
 
   const [editLayoutMode, setEditLayoutMode] = useState(false);
   const [selectedAssetForPassport, setSelectedAssetForPassport] = useState<string | undefined>(undefined);
+  const [showRegistrationForm, setShowRegistrationForm] = useState(false);
 
   // Quick Stats Calculators
   const totalAssets = assets.length;
@@ -265,25 +267,53 @@ export default function DashboardView({ activeTab }: DashboardViewProps) {
             <h2 className="text-base font-bold text-white uppercase tracking-wider">Device passport registers</h2>
             <p className="text-xs text-slate-400">View detailed telemetries and warranty ledgers.</p>
           </div>
-          <div className="flex items-center space-x-2">
-            <span className="text-xs text-slate-500 font-bold uppercase tracking-wider">Scannable Assets:</span>
-            <select
-              value={selectedAssetForPassport}
-              onChange={(e) => setSelectedAssetForPassport(e.target.value)}
-              className="bg-slate-900 border border-white/10 text-slate-300 text-xs px-2.5 py-1.5 rounded-lg focus:outline-none"
-            >
-              {assets.map((a) => <option key={a.id} value={a.id}>{a.id} - {a.name} ({a.category})</option>)}
-            </select>
+          <div className="flex items-center space-x-4">
+            <div className="flex items-center space-x-2">
+              <span className="text-xs text-slate-500 font-bold uppercase tracking-wider">Scannable Assets:</span>
+              <select
+                value={selectedAssetForPassport}
+                onChange={(e) => {
+                  setSelectedAssetForPassport(e.target.value);
+                  setShowRegistrationForm(false);
+                }}
+                className="bg-slate-900 border border-white/10 text-slate-300 text-xs px-2.5 py-1.5 rounded-lg focus:outline-none"
+              >
+                {assets.map((a) => <option key={a.id} value={a.id}>{a.id} - {a.name} ({a.category})</option>)}
+              </select>
+            </div>
+            {!showRegistrationForm && (
+              <button
+                onClick={() => setShowRegistrationForm(true)}
+                className="px-3 py-1.5 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-xs font-bold transition flex items-center space-x-1"
+              >
+                <PlusCircle className="w-3.5 h-3.5" />
+                <span>Register Asset</span>
+              </button>
+            )}
           </div>
         </div>
 
-        <AssetPassport selectedAssetId={selectedAssetForPassport} />
+        {showRegistrationForm ? (
+          <AssetRegistrationForm 
+            onCancel={() => setShowRegistrationForm(false)} 
+            onSuccess={(newAssetId) => {
+              setShowRegistrationForm(false);
+            }} 
+          />
+        ) : (
+          <AssetPassport selectedAssetId={selectedAssetForPassport} />
+        )}
         
         {/* Embedded QR opt-in simulator scanner */}
-        <div className="pt-6 border-t border-white/5">
-          <h3 className="text-xs font-bold text-slate-400 uppercase tracking-widest mb-4">Optic Scan Gateway</h3>
-          <QRScanner onAssetScanned={(id) => setSelectedAssetForPassport(id)} />
-        </div>
+        {!showRegistrationForm && (
+          <div className="pt-6 border-t border-white/5">
+            <h3 className="text-xs font-bold text-slate-400 uppercase tracking-widest mb-4">Optic Scan Gateway</h3>
+            <QRScanner onAssetScanned={(id) => {
+              setSelectedAssetForPassport(id);
+              setShowRegistrationForm(false);
+            }} />
+          </div>
+        )}
       </div>
     );
   }
