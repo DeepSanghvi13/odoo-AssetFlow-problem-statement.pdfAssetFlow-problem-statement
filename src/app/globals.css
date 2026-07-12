@@ -1,0 +1,181 @@
+@import url('https://fonts.googleapis.com/css2?family=Orbitron:wght@400;500;700;900&family=Outfit:wght@200;300;400;500;600;700;800&display=swap');
+
+@import "tailwindcss";
+
+:root {
+  --background-dark: #050814;
+  --background-light: #f3f4f6;
+  --foreground-dark: #e2e8f0;
+  --foreground-light: #1f2937;
+  
+  --primary-blue: #3b82f6;
+  --secondary-emerald: #10b981;
+  --warning-orange: #f97316;
+  --danger-red: #ef4444;
+  --success-green: #22c55e;
+}
+
+body {
+  font-family: 'Outfit', sans-serif;
+  margin: 0;
+  padding: 0;
+  overflow-x: hidden;
+  transition: background-color 0.3s ease, color 0.3s ease;
+}
+
+/* Cyber Grids & Backgrounds */
+.bg-mesh-dark {
+  background-color: #030612;
+  background-image: 
+    radial-gradient(at 0% 0%, rgba(59, 130, 246, 0.12) 0px, transparent 50%),
+    radial-gradient(at 100% 0%, rgba(16, 185, 129, 0.08) 0px, transparent 50%),
+    radial-gradient(at 100% 100%, rgba(59, 130, 246, 0.05) 0px, transparent 50%),
+    radial-gradient(at 0% 100%, rgba(249, 115, 22, 0.05) 0px, transparent 50%),
+    linear-gradient(rgba(255, 255, 255, 0.005) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.005) 1px, transparent 1px);
+  background-size: 100% 100%, 100% 100%, 100% 100%, 100% 100%, 40px 40px, 40px 40px;
+}
+
+.bg-mesh-light {
+  background-color: #f8fafc;
+  background-image: 
+    radial-gradient(at 0% 0%, rgba(59, 130, 246, 0.08) 0px, transparent 40%),
+    radial-gradient(at 100% 0%, rgba(16, 185, 129, 0.06) 0px, transparent 40%),
+    linear-gradient(rgba(0, 0, 0, 0.02) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(0, 0, 0, 0.02) 1px, transparent 1px);
+  background-size: 100% 100%, 100% 100%, 30px 30px, 30px 30px;
+}
+
+/* Glassmorphism Panels */
+.glass-panel {
+  background: rgba(10, 16, 36, 0.45);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.37);
+  border-radius: 1rem;
+}
+
+.glass-panel-light {
+  background: rgba(255, 255, 255, 0.6);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(0, 0, 0, 0.06);
+  box-shadow: 0 8px 32px 0 rgba(31, 38, 135, 0.06);
+  border-radius: 1rem;
+}
+
+/* Digital Glowing Outlines */
+.glow-border-blue {
+  box-shadow: 0 0 15px rgba(59, 130, 246, 0.15);
+  border: 1px solid rgba(59, 130, 246, 0.3);
+}
+
+.glow-border-emerald {
+  box-shadow: 0 0 15px rgba(16, 185, 129, 0.15);
+  border: 1px solid rgba(16, 185, 129, 0.3);
+}
+
+.glow-border-red {
+  box-shadow: 0 0 15px rgba(239, 68, 68, 0.15);
+  border: 1px solid rgba(239, 68, 68, 0.3);
+}
+
+.glow-border-orange {
+  box-shadow: 0 0 15px rgba(249, 115, 22, 0.15);
+  border: 1px solid rgba(249, 115, 22, 0.3);
+}
+
+/* Futuristic Text */
+.digital-font {
+  font-family: 'Orbitron', monospace;
+  letter-spacing: 0.05em;
+}
+
+/* Sound Wave & Pulsing Ring Keyframes */
+@keyframes orb-breath {
+  0% { transform: scale(1); opacity: 0.8; filter: drop-shadow(0 0 15px rgba(59, 130, 246, 0.6)); }
+  50% { transform: scale(1.08); opacity: 1; filter: drop-shadow(0 0 35px rgba(16, 185, 129, 0.9)); }
+  100% { transform: scale(1); opacity: 0.8; filter: drop-shadow(0 0 15px rgba(59, 130, 246, 0.6)); }
+}
+
+@keyframes orbit-ring {
+  0% { transform: rotate(0deg); }
+  100% { transform: rotate(360deg); }
+}
+
+@keyframes scan-line {
+  0% { top: 0%; opacity: 0; }
+  10% { opacity: 1; }
+  90% { opacity: 1; }
+  100% { top: 100%; opacity: 0; }
+}
+
+@keyframes float-hologram {
+  0% { transform: translateY(0px) rotate(0deg); }
+  50% { transform: translateY(-8px) rotate(0.5deg); }
+  100% { transform: translateY(0px) rotate(0deg); }
+}
+
+.animate-orb {
+  animation: orb-breath 4s infinite ease-in-out;
+}
+
+.animate-orbit-1 {
+  animation: orbit-ring 8s infinite linear;
+}
+
+.animate-orbit-2 {
+  animation: orbit-ring 12s infinite linear reverse;
+}
+
+.animate-float-hologram {
+  animation: float-hologram 6s infinite ease-in-out;
+}
+
+.scan-laser {
+  height: 3px;
+  background: linear-gradient(90deg, transparent, rgba(59, 130, 246, 0.8), #3b82f6, rgba(59, 130, 246, 0.8), transparent);
+  position: absolute;
+  left: 0;
+  right: 0;
+  animation: scan-line 3s infinite linear;
+  box-shadow: 0 0 12px 2px rgba(59, 130, 246, 0.7);
+}
+
+/* Custom Scrollbar for HUD panels */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: rgba(10, 16, 36, 0.1);
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.08);
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(59, 130, 246, 0.3);
+}
+
+/* Glow Borders on Hover */
+.glow-card-hover {
+  transition: all 0.3s cubic-bezier(0.25, 0.8, 0.25, 1);
+}
+
+.glow-card-hover:hover {
+  border-color: rgba(59, 130, 246, 0.4);
+  box-shadow: 0 0 25px rgba(59, 130, 246, 0.25);
+  transform: translateY(-2px);
+}
+
+/* Drag Widget Shadows */
+.dragging-widget {
+  opacity: 0.6;
+  border-color: #3b82f6 !important;
+  box-shadow: 0 0 30px rgba(59, 130, 246, 0.5) !important;
+}
