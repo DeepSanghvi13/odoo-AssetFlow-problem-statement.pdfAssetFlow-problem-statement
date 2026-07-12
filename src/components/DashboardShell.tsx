@@ -143,7 +143,23 @@ export default function DashboardShell({ children }: DashboardShellProps) {
               );
             })}
           </nav>
+          
+          <div className="px-4 pt-4 mt-4 border-t border-white/5">
+            <button
+              onClick={() => {
+                const conf = window.confirm('Are you sure you want to terminate your secure session and exit the Command Center?');
+                if (conf) {
+                  useAssetStore.getState().logout();
+                }
+              }}
+              className="w-full flex items-center space-x-3 px-3 py-2.5 rounded-xl text-xs font-bold text-red-400/85 hover:bg-red-950/25 hover:text-red-400 transition border border-transparent hover:border-red-500/20"
+            >
+              <LogOut className="w-4.5 h-4.5" />
+              <span>Sign Out Gate</span>
+            </button>
+          </div>
         </div>
+
 
         {/* Emergency System Overrides panel in sidebar bottom */}
         <div className="p-4 border-t border-white/5 bg-slate-950/60">

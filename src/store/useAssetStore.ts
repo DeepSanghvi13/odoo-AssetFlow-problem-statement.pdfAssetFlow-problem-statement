@@ -124,6 +124,7 @@ export interface DashboardWidget {
 
 interface AssetStoreState {
   currentUser: Employee;
+  isAuthenticated: boolean;
   employees: Employee[];
   departments: Department[];
   categories: AssetCategory[];
@@ -140,6 +141,8 @@ interface AssetStoreState {
 
   // Actions
   setCurrentUser: (role: UserRole) => void;
+  logout: () => void;
+  fetchInitialData: () => Promise<void>;
   promoteEmployee: (id: string, role: UserRole) => void;
   deactivateEmployee: (id: string) => void;
   addEmployee: (name: string, email: string, department: string) => void;
@@ -329,6 +332,7 @@ export const useAssetStore = create<AssetStoreState>()(
   persist(
     (set, get) => ({
       currentUser: initialEmployees[0], // Start as John Admin
+      isAuthenticated: false,
       employees: initialEmployees,
       departments: initialDepartments,
       categories: initialCategories,
@@ -348,12 +352,104 @@ export const useAssetStore = create<AssetStoreState>()(
       setCurrentUser: (role: UserRole) => {
         const matchingUser = get().employees.find((e) => e.role === role && e.status === 'Active');
         if (matchingUser) {
-          set({ currentUser: matchingUser });
+          set({ currentUser: matchingUser, isAuthenticated: true });
           get().addLog('Role Switched', `Logged in user switched scope to ${role}.`);
         }
       },
 
+      logout: () => {
+        localStorage.removeItem('accessToken');
+        localStorage.removeItem('refreshToken');
+        localStorage.removeItem('currentUser');
+        set({ isAuthenticated: false });
+        get().addLog('Logout', 'User signed out from Command Center.');
+      },
+
+      fetchInitialData: async () => {
+        const token = localStorage.getItem('accessToken');
+        if (!token) return;
+
+        try {
+          // Fetch Assets
+          const assetsRes = await fetch('http://localhost:5000/api/assets', {
+            headers: { 'Authorization': `Bearer ${token}` }
+          });
+          if (assetsRes.ok) {
+            const assetsData = await assetsRes.json();
+            const formattedAssets = assetsData.map((a: any) => ({
+              ...a,
+              category: a.category?.name || 'Electronics',
+              department: a.department?.name || 'Engineering',
+              currentHolderId: a.currentHolderId || undefined,
+              specifications: typeof a.specifications === 'string' ? JSON.parse(a.specifications) : a.specifications
+            }));
+            set({ assets: formattedAssets });
+          }
+
+          // Fetch Bookings
+          const bookingsRes = await fetch('http://localhost:5000/api/workflow/bookings', {
+            headers: { 'Authorization': `Bearer ${token}` }
+          });
+          if (bookingsRes.ok) {
+            const bookingsData = await bookingsRes.json();
+            const formattedBookings = bookingsData.map((b: any) => ({
+              ...b,
+              bookedBy: b.bookedBy?.name || 'Staff'
+            }));
+            set({ bookings: formattedBookings });
+          }
+
+          // Fetch Maintenance
+          const maintRes = await fetch('http://localhost:5000/api/workflow/maintenance', {
+            headers: { 'Authorization': `Bearer ${token}` }
+          });
+          if (maintRes.ok) {
+            const maintData = await maintRes.json();
+            set({ maintenanceTickets: maintData });
+          }
+
+          // Fetch Audits
+          const auditsRes = await fetch('http://localhost:5000/api/workflow/audits', {
+            headers: { 'Authorization': `Bearer ${token}` }
+          });
+          if (auditsRes.ok) {
+            const auditsData = await auditsRes.json();
+            const formattedAudits = auditsData.map((aud: any) => {
+              const checklistMap: Record<string, any> = {};
+              aud.checklist?.forEach((item: any) => {
+                checklistMap[item.assetId] = item.status;
+              });
+              return {
+                id: aud.id,
+                department: aud.department?.name || 'Operations',
+                location: aud.location,
+                date: aud.date.split('T')[0],
+                auditors: aud.auditors,
+                checklist: checklistMap,
+                status: aud.status,
+                discrepancies: aud.discrepancies
+              };
+            });
+            set({ audits: formattedAudits });
+          }
+        } catch (err) {
+          console.warn('Backend REST endpoints offline. Operating in PWA persistent mode.');
+        }
+      },
+
       promoteEmployee: (id: string, role: UserRole) => {
+        const token = localStorage.getItem('accessToken');
+        if (token) {
+          fetch('http://localhost:5000/api/auth/promote', {
+            method: 'POST',
+            headers: { 
+              'Content-Type': 'application/json',
+              'Authorization': `Bearer ${token}`
+            },
+            body: JSON.stringify({ employeeId: id, role: role.replace(/\s+/g, '') })
+          }).catch(() => console.warn('Offline promote cached'));
+        }
+
         set((state) => ({
           employees: state.employees.map((emp) =>
             emp.id === id ? { ...emp, role } : emp
@@ -365,6 +461,18 @@ export const useAssetStore = create<AssetStoreState>()(
       },
 
       deactivateEmployee: (id: string) => {
+        const token = localStorage.getItem('accessToken');
+        if (token) {
+          fetch('http://localhost:5000/api/auth/deactivate', {
+            method: 'POST',
+            headers: { 
+              'Content-Type': 'application/json',
+              'Authorization': `Bearer ${token}`
+            },
+            body: JSON.stringify({ employeeId: id })
+          }).catch(() => console.warn('Offline deactivate cached'));
+        }
+
         set((state) => ({
           employees: state.employees.map((emp) =>
             emp.id === id ? { ...emp, status: 'Deactivated' } : emp
@@ -380,7 +488,7 @@ export const useAssetStore = create<AssetStoreState>()(
           name,
           email,
           department,
-          role: 'Employee', // Default is always Employee
+          role: 'Employee',
           status: 'Active',
           badges: []
         };
@@ -442,12 +550,48 @@ export const useAssetStore = create<AssetStoreState>()(
             { action: 'Registered', date: new Date().toISOString().split('T')[0], user: get().currentUser.name, details: 'Initialized in digital twin database.' }
           ]
         };
+
+        const token = localStorage.getItem('accessToken');
+        if (token) {
+          fetch('http://localhost:5000/api/assets', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': `Bearer ${token}`
+            },
+            body: JSON.stringify({
+              name: assetData.name,
+              categoryName: assetData.category,
+              serialNumber: assetData.serialNumber,
+              purchaseDate: assetData.purchaseDate,
+              purchaseCost: assetData.purchaseCost,
+              condition: assetData.condition,
+              location: assetData.location,
+              departmentName: assetData.department,
+              isShared: assetData.isShared,
+              specifications: assetData.specifications
+            })
+          }).catch(() => console.warn('Offline asset registered'));
+        }
+
         set((state) => ({ assets: [...state.assets, newAsset] }));
         get().addLog('Asset Registered', `Registered ${newAsset.name} (${assetId})`);
         get().addNotification('Asset Online', `${newAsset.name} asset passport is active.`, 'success');
       },
 
       updateAssetStatus: (id: string, status: Asset['status']) => {
+        const token = localStorage.getItem('accessToken');
+        if (token) {
+          fetch(`http://localhost:5000/api/assets/${id}/status`, {
+            method: 'PUT',
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': `Bearer ${token}`
+            },
+            body: JSON.stringify({ status })
+          }).catch(() => console.warn('Offline status updated'));
+        }
+
         set((state) => ({
           assets: state.assets.map((asset) =>
             asset.id === id
@@ -468,13 +612,24 @@ export const useAssetStore = create<AssetStoreState>()(
         if (!asset) return { success: false, message: 'Asset not found.' };
         if (!emp) return { success: false, message: 'Employee not found.' };
 
-        // Conflict check
         if (asset.status === 'Allocated') {
           const currentHolder = get().employees.find((e) => e.id === asset.currentHolderId);
           return {
             success: false,
             message: `Conflict Detected: Asset is currently allocated to ${currentHolder?.name || 'someone else'} in department ${asset.department}.`
           };
+        }
+
+        const token = localStorage.getItem('accessToken');
+        if (token) {
+          fetch('http://localhost:5000/api/workflow/allocate', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': `Bearer ${token}`
+            },
+            body: JSON.stringify({ assetId, employeeId, expectedReturnDate: expectedReturn })
+          }).catch(() => console.warn('Offline allocation cached'));
         }
 
         set((state) => ({
@@ -503,6 +658,18 @@ export const useAssetStore = create<AssetStoreState>()(
         const asset = get().assets.find((a) => a.id === assetId);
         if (!asset) return;
 
+        const token = localStorage.getItem('accessToken');
+        if (token) {
+          fetch('http://localhost:5000/api/workflow/transfer/request', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': `Bearer ${token}`
+            },
+            body: JSON.stringify({ assetId, targetEmployeeId })
+          }).catch(() => console.warn('Offline transfer request cached'));
+        }
+
         const newRequest: TransferRequest = {
           id: `tr-${Date.now()}`,
           assetId,
@@ -527,8 +694,17 @@ export const useAssetStore = create<AssetStoreState>()(
         const asset = get().assets.find((a) => a.id === request.assetId);
         const targetEmp = get().employees.find((e) => e.id === request.targetEmployeeId);
 
+        const token = localStorage.getItem('accessToken');
+        if (token) {
+          fetch(`http://localhost:5000/api/workflow/transfer/${id}/approve`, {
+            method: 'POST',
+            headers: {
+              'Authorization': `Bearer ${token}`
+            }
+          }).catch(() => console.warn('Offline transfer approval cached'));
+        }
+
         if (request.stage === 'Dept Head') {
-          // Move to next stage
           set((state) => ({
             transfers: state.transfers.map((t) =>
               t.id === id ? { ...t, stage: 'Asset Manager', status: 'Dept Head Approved' } : t
@@ -537,7 +713,6 @@ export const useAssetStore = create<AssetStoreState>()(
           get().addLog('Transfer Approved', `Department Head approved transfer of ${asset?.name}`);
           get().addNotification('Transfer Progress', `Transfer approved by Dept Head. Pending Asset Manager check.`, 'info');
         } else if (request.stage === 'Asset Manager') {
-          // Finalize transfer
           set((state) => ({
             transfers: state.transfers.map((t) =>
               t.id === id ? { ...t, stage: 'Done', status: 'Completed' } : t
@@ -563,6 +738,16 @@ export const useAssetStore = create<AssetStoreState>()(
       },
 
       rejectTransfer: (id: string) => {
+        const token = localStorage.getItem('accessToken');
+        if (token) {
+          fetch(`http://localhost:5000/api/workflow/transfer/${id}/reject`, {
+            method: 'POST',
+            headers: {
+              'Authorization': `Bearer ${token}`
+            }
+          }).catch(() => console.warn('Offline transfer rejection cached'));
+        }
+
         set((state) => ({
           transfers: state.transfers.map((t) =>
             t.id === id ? { ...t, status: 'Rejected' } : t
@@ -577,7 +762,6 @@ export const useAssetStore = create<AssetStoreState>()(
         const newStart = new Date(bookingData.start).getTime();
         const newEnd = new Date(bookingData.end).getTime();
 
-        // Conflict check
         const conflict = bookings.find((b) => {
           if (b.resourceId !== bookingData.resourceId || b.status === 'Cancelled') return false;
           const bStart = new Date(b.start).getTime();
@@ -587,6 +771,23 @@ export const useAssetStore = create<AssetStoreState>()(
 
         if (conflict) {
           return { success: false, error: `Overlap detected. Already booked by ${conflict.bookedBy} from ${new Date(conflict.start).toLocaleTimeString()} to ${new Date(conflict.end).toLocaleTimeString()}` };
+        }
+
+        const token = localStorage.getItem('accessToken');
+        if (token) {
+          fetch('http://localhost:5000/api/workflow/bookings', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': `Bearer ${token}`
+            },
+            body: JSON.stringify({
+              resourceId: bookingData.resourceId,
+              resourceName: bookingData.resourceName,
+              start: bookingData.start,
+              end: bookingData.end
+            })
+          }).catch(() => console.warn('Offline booking cached'));
         }
 
         const newBooking: ResourceBooking = {
@@ -602,6 +803,14 @@ export const useAssetStore = create<AssetStoreState>()(
       },
 
       cancelBooking: (id: string) => {
+        const token = localStorage.getItem('accessToken');
+        if (token) {
+          fetch(`http://localhost:5000/api/workflow/bookings/${id}/cancel`, {
+            method: 'POST',
+            headers: { 'Authorization': `Bearer ${token}` }
+          }).catch(() => console.warn('Offline booking cancel cached'));
+        }
+
         set((state) => ({
           bookings: state.bookings.map((b) =>
             b.id === id ? { ...b, status: 'Cancelled' } : b
@@ -613,6 +822,18 @@ export const useAssetStore = create<AssetStoreState>()(
       },
 
       addMaintenanceTicket: (assetId, issue, priority) => {
+        const token = localStorage.getItem('accessToken');
+        if (token) {
+          fetch('http://localhost:5000/api/workflow/maintenance', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': `Bearer ${token}`
+            },
+            body: JSON.stringify({ assetId, issue, priority })
+          }).catch(() => console.warn('Offline maintenance ticket cached'));
+        }
+
         const newTicket: MaintenanceTicket = {
           id: `t-${Date.now()}`,
           assetId,
@@ -635,6 +856,18 @@ export const useAssetStore = create<AssetStoreState>()(
       },
 
       updateMaintenanceStatus: (id, status, technician) => {
+        const token = localStorage.getItem('accessToken');
+        if (token) {
+          fetch(`http://localhost:5000/api/workflow/maintenance/${id}/status`, {
+            method: 'PUT',
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': `Bearer ${token}`
+            },
+            body: JSON.stringify({ status, technician })
+          }).catch(() => console.warn('Offline maintenance transition cached'));
+        }
+
         set((state) => ({
           maintenanceTickets: state.maintenanceTickets.map((t) =>
             t.id === id ? { ...t, status, ...(technician ? { technician } : {}) } : t
@@ -643,7 +876,6 @@ export const useAssetStore = create<AssetStoreState>()(
 
         const ticket = get().maintenanceTickets.find((t) => t.id === id);
         if (status === 'Resolved' && ticket) {
-          // Re-enable asset
           set((state) => ({
             assets: state.assets.map((a) =>
               a.id === ticket.assetId ? { ...a, status: 'Available', healthScore: Math.min(100, a.healthScore + 20) } : a
@@ -656,6 +888,18 @@ export const useAssetStore = create<AssetStoreState>()(
       },
 
       createAudit: (dept, location, auditors, assetIds) => {
+        const token = localStorage.getItem('accessToken');
+        if (token) {
+          fetch('http://localhost:5000/api/workflow/audits', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': `Bearer ${token}`
+            },
+            body: JSON.stringify({ departmentName: dept, location, auditors })
+          }).catch(() => console.warn('Offline audit creation cached'));
+        }
+
         const checklist: Record<string, 'Unchecked'> = {};
         assetIds.forEach((id) => {
           checklist[id] = 'Unchecked';
@@ -678,6 +922,18 @@ export const useAssetStore = create<AssetStoreState>()(
       },
 
       updateAuditChecklist: (auditId, assetId, status) => {
+        const token = localStorage.getItem('accessToken');
+        if (token) {
+          fetch(`http://localhost:5000/api/workflow/audits/${auditId}/check`, {
+            method: 'PUT',
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': `Bearer ${token}`
+            },
+            body: JSON.stringify({ assetId, status })
+          }).catch(() => console.warn('Offline checklist checked'));
+        }
+
         set((state) => ({
           audits: state.audits.map((aud) => {
             if (aud.id !== auditId) return aud;
@@ -691,6 +947,14 @@ export const useAssetStore = create<AssetStoreState>()(
       },
 
       closeAudit: (auditId) => {
+        const token = localStorage.getItem('accessToken');
+        if (token) {
+          fetch(`http://localhost:5000/api/workflow/audits/${auditId}/close`, {
+            method: 'POST',
+            headers: { 'Authorization': `Bearer ${token}` }
+          }).catch(() => console.warn('Offline audit closure cached'));
+        }
+
         const audit = get().audits.find((a) => a.id === auditId);
         if (!audit) return;
 
@@ -700,11 +964,9 @@ export const useAssetStore = create<AssetStoreState>()(
         Object.entries(updatedChecklist).forEach(([assetId, status]) => {
           if (status === 'Missing') {
             discrepancies.push(`Asset ${assetId} is Missing.`);
-            // Update asset status
             get().updateAssetStatus(assetId, 'Lost');
           } else if (status === 'Damaged') {
             discrepancies.push(`Asset ${assetId} marked Damaged.`);
-            // Update asset condition
             set((state) => ({
               assets: state.assets.map((a) =>
                 a.id === assetId ? { ...a, condition: 'Needs Maintenance', healthScore: Math.max(10, a.healthScore - 30) } : a
@@ -728,7 +990,6 @@ export const useAssetStore = create<AssetStoreState>()(
         set({ emergencyMode: isEmergency });
 
         if (isEmergency) {
-          // Lock all available or reserved assets
           set((state) => ({
             assets: state.assets.map((a) =>
               a.status === 'Available' || a.status === 'Reserved'

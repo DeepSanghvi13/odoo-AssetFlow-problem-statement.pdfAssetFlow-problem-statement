@@ -1,0 +1,181 @@
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+model Employee {
+  id                    String               @id @default(cuid())
+  name                  String
+  email                 String               @unique
+  passwordHash          String
+  role                  String               @default("Employee") // Admin, AssetManager, DepartmentHead, Employee
+  status                String               @default("Active") // Active, Deactivated
+  badges                String               @default("[]") // JSON string list of badges
+  otpSecret             String?
+  otpEnabled            Boolean              @default(false)
+  forgotPasswordToken   String?
+  forgotPasswordExpires DateTime?
+  departmentId          String?
+  department            Department?          @relation("EmployeeDepartment", fields: [departmentId], references: [id])
+  headedDepartments     Department[]         @relation("DepartmentHead")
+  assets                Asset[]              @relation("CurrentHolder")
+  transfersRequested    TransferRequest[]    @relation("RequestedBy")
+  transfersTarget       TransferRequest[]    @relation("TargetEmployee")
+  bookings              ResourceBooking[]
+  logs                  ActivityLog[]
+  notifications         SystemNotification[]
+  refreshToken          String?
+  createdAt             DateTime             @default(now())
+  updatedAt             DateTime             @updatedAt
+}
+
+model Department {
+  id         String            @id @default(cuid())
+  name       String            @unique
+  headId     String
+  head       Employee          @relation("DepartmentHead", fields: [headId], references: [id])
+  parentId   String?
+  parent     Department?       @relation("DepartmentHierarchy", fields: [parentId], references: [id])
+  children   Department[]      @relation("DepartmentHierarchy")
+  employees  Employee[]        @relation("EmployeeDepartment")
+  assets     Asset[]
+  transfers  TransferRequest[]
+  audits     AuditCycle[]
+  status     String            @default("Active") // Active, Deactivated
+  createdAt  DateTime          @default(now())
+}
+
+model AssetCategory {
+  id           String   @id @default(cuid())
+  name         String   @unique
+  customFields String   @default("[]") // JSON string custom spec templates
+  assets       Asset[]
+  createdAt    DateTime @default(now())
+}
+
+model Asset {
+  id                 String                @id // e.g. AF-100
+  name               String
+  tag                String                @unique // Auto-generated
+  categoryId         String
+  category           AssetCategory         @relation(fields: [categoryId], references: [id])
+  serialNumber       String
+  purchaseDate       DateTime
+  purchaseCost       Float
+  condition          String                @default("Excellent") // Excellent, Good, NeedsMaintenance, ReplaceSoon
+  location           String
+  departmentId       String
+  department         Department            @relation(fields: [departmentId], references: [id])
+  status             String                @default("Available") // Available, Allocated, Reserved, UnderMaintenance, Lost, Retired, Disposed
+  currentHolderId    String?
+  currentHolder      Employee?             @relation("CurrentHolder", fields: [currentHolderId], references: [id])
+  isShared           Boolean               @default(false)
+  gpsLat             Float?
+  gpsLng             Float?
+  photoUrl           String?
+  invoiceUrl         String?
+  warrantyPdfUrl     String?
+  specifications     String                @default("{}") // JSON string custom spec key-values
+  healthScore        Int                   @default(100)
+  timeline           AssetTimeline[]
+  transfers          TransferRequest[]
+  maintenanceTickets MaintenanceTicket[]
+  auditChecklist     AuditChecklistItem[]
+  createdAt          DateTime              @default(now())
+}
+
+model AssetTimeline {
+  id      String   @id @default(cuid())
+  assetId String
+  asset   Asset    @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  action  String
+  date    DateTime @default(now())
+  user    String
+  details String?
+}
+
+model TransferRequest {
+  id                 String                @id @default(cuid())
+  assetId            String
+  asset              Asset                 @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  requestedById      String
+  requestedBy        Employee              @relation("RequestedBy", fields: [requestedById], references: [id])
+  targetDepartmentId String
+  targetDepartment   Department            @relation(fields: [targetDepartmentId], references: [id])
+  targetEmployeeId   String
+  targetEmployee     Employee              @relation("TargetEmployee", fields: [targetEmployeeId], references: [id])
+  status             String                @default("Requested") // Requested, DeptHeadApproved, Completed, Rejected
+  stage              String                @default("DeptHead") // DeptHead, AssetManager, Done
+  date               DateTime              @default(now())
+}
+
+model MaintenanceTicket {
+  id         String            @id @default(cuid())
+  assetId    String
+  asset      Asset             @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  issue      String
+  status     String            @default("Pending") // Pending, Approved, Assigned, InProgress, Resolved
+  technician String?
+  priority   String            @default("Medium") // Low, Medium, High
+  dateRaised DateTime          @default(now())
+}
+
+model ResourceBooking {
+  id           String        @id @default(cuid())
+  resourceId   String
+  resourceName String
+  bookedById   String
+  bookedBy     Employee      @relation(fields: [bookedById], references: [id])
+  start        DateTime
+  end          DateTime
+  status       String        @default("Upcoming") // Upcoming, Ongoing, Completed, Cancelled
+  createdAt    DateTime      @default(now())
+}
+
+model AuditCycle {
+  id            String               @id @default(cuid())
+  departmentId  String
+  department    Department           @relation(fields: [departmentId], references: [id])
+  location      String
+  date          DateTime             @default(now())
+  auditors      String               @default("[]") // JSON string list of auditors
+  checklist     AuditChecklistItem[]
+  status        String               @default("Open") // Open, Closed
+  discrepancies String               @default("[]") // JSON string list of discrepancies
+  createdAt     DateTime             @default(now())
+}
+
+model AuditChecklistItem {
+  id           String           @id @default(cuid())
+  auditCycleId String
+  auditCycle   AuditCycle       @relation(fields: [auditCycleId], references: [id], onDelete: Cascade)
+  assetId      String
+  asset        Asset            @relation(fields: [assetId], references: [id])
+  status       String           @default("Unchecked") // Verified, Missing, Damaged, Unchecked
+}
+
+model ActivityLog {
+  id      String   @id @default(cuid())
+  userId  String
+  user    Employee @relation(fields: [userId], references: [id])
+  action  String
+  date    DateTime @default(now())
+  time    String
+  ip      String
+  details String
+}
+
+model SystemNotification {
+  id      String   @id @default(cuid())
+  title   String
+  message String
+  type    String   @default("Info") // Info, Warning, Success, Error
+  date    DateTime @default(now())
+  read    Boolean  @default(false)
+  userId  String
+  user    Employee @relation(fields: [userId], references: [id])
+}
