@@ -8,9 +8,9 @@ const router = Router();
 // 1. ALLOCATION WORKFLOW
 // ==========================================
 router.post('/allocate', authenticateToken, async (req: AuthenticatedRequest, res) => {
-  const { assetId, employeeId, expectedReturnDate } = req.body;
-  if (!assetId || !employeeId) {
-    return res.status(400).json({ error: 'Asset ID and Employee ID are required' });
+  const { assetId, employeeId, departmentId, expectedReturnDate } = req.body;
+  if (!assetId || (!employeeId && !departmentId)) {
+    return res.status(400).json({ error: 'Asset ID and either Employee ID or Department ID are required' });
   }
 
   try {
@@ -23,46 +23,73 @@ router.post('/allocate', authenticateToken, async (req: AuthenticatedRequest, re
     
     // Conflict detection
     if (asset.status === 'Allocated') {
+      const holderName = asset.currentHolder ? asset.currentHolder.name : `Department: ${asset.department?.name}`;
       return res.status(409).json({
         conflict: true,
-        message: `Conflict Detected: Asset is currently allocated to ${asset.currentHolder?.name || 'another custodian'} in the ${asset.department?.name || 'department'}.`,
+        message: `Conflict Detected: Asset is currently allocated to ${holderName}.`,
         holder: asset.currentHolder ? { name: asset.currentHolder.name, id: asset.currentHolder.id } : null,
         allocatedDate: asset.createdAt
       });
     }
 
-    const employee = await prisma.employee.findUnique({ where: { id: employeeId } });
-    if (!employee) return res.status(404).json({ error: 'Employee not found' });
+    let updatedAsset;
+    if (employeeId) {
+      const employee = await prisma.employee.findUnique({ where: { id: employeeId } });
+      if (!employee) return res.status(404).json({ error: 'Employee not found' });
 
-    // Update custody details
-    const updatedAsset = await prisma.asset.update({
-      where: { id: assetId },
-      data: {
-        status: 'Allocated',
-        currentHolderId: employeeId,
-        departmentId: employee.departmentId || asset.departmentId
-      }
-    });
+      // Update custody details
+      updatedAsset = await prisma.asset.update({
+        where: { id: assetId },
+        data: {
+          status: 'Allocated',
+          currentHolderId: employeeId,
+          departmentId: employee.departmentId || asset.departmentId,
+          expectedReturnDate: expectedReturnDate ? new Date(expectedReturnDate) : null
+        }
+      });
 
-    // Add to timeline
-    await prisma.assetTimeline.create({
-      data: {
-        assetId,
-        action: 'Allocated',
-        user: req.user!.name,
-        details: `Assigned custody to ${employee.name}. Return expected by ${expectedReturnDate || 'N/A'}.`
-      }
-    });
+      // Add to timeline
+      await prisma.assetTimeline.create({
+        data: {
+          assetId,
+          action: 'Allocated',
+          user: req.user!.name,
+          details: `Assigned custody to ${employee.name}. Return expected by ${expectedReturnDate || 'N/A'}.`
+        }
+      });
 
-    // Add notification to employee
-    await prisma.systemNotification.create({
-      data: {
-        title: 'Asset Allocated',
-        message: `Asset ${asset.name} (${assetId}) has been assigned to you.`,
-        type: 'Success',
-        userId: employeeId
-      }
-    });
+      // Add notification to employee
+      await prisma.systemNotification.create({
+        data: {
+          title: 'Asset Allocated',
+          message: `Asset ${asset.name} (${assetId}) has been assigned to you.`,
+          type: 'Success',
+          userId: employeeId
+        }
+      });
+    } else {
+      const dept = await prisma.department.findUnique({ where: { id: departmentId } });
+      if (!dept) return res.status(404).json({ error: 'Department not found' });
+
+      updatedAsset = await prisma.asset.update({
+        where: { id: assetId },
+        data: {
+          status: 'Allocated',
+          currentHolderId: null,
+          departmentId: departmentId,
+          expectedReturnDate: expectedReturnDate ? new Date(expectedReturnDate) : null
+        }
+      });
+
+      await prisma.assetTimeline.create({
+        data: {
+          assetId,
+          action: 'Allocated',
+          user: req.user!.name,
+          details: `Assigned custody to Department: ${dept.name}. Return expected by ${expectedReturnDate || 'N/A'}.`
+        }
+      });
+    }
 
     return res.status(200).json({ success: true, asset: updatedAsset });
   } catch (err: any) {
@@ -269,21 +296,13 @@ router.post('/maintenance', authenticateToken, async (req, res) => {
   if (!assetId || !issue) return res.status(400).json({ error: 'Asset ID and issue description required' });
 
   try {
-    const ticket = await prisma.$transaction(async (tx) => {
-      // Set status to UnderMaintenance
-      await tx.asset.update({
-        where: { id: assetId },
-        data: { status: 'UnderMaintenance' }
-      });
-
-      return tx.maintenanceTicket.create({
-        data: {
-          assetId,
-          issue,
-          priority: priority || 'Medium',
-          status: 'Pending'
-        }
-      });
+    const ticket = await prisma.maintenanceTicket.create({
+      data: {
+        assetId,
+        issue,
+        priority: priority || 'Medium',
+        status: 'Pending'
+      }
     });
 
     return res.status(201).json(ticket);
@@ -308,7 +327,23 @@ router.put('/maintenance/:id/status', authenticateToken, requireRole(['Admin', '
       }
     });
 
-    if (status === 'Resolved') {
+    if (status === 'Approved') {
+      await prisma.asset.update({
+        where: { id: ticket.assetId },
+        data: { status: 'UnderMaintenance' }
+      });
+
+      await prisma.assetTimeline.create({
+        data: {
+          assetId: ticket.assetId,
+          action: 'UnderMaintenance',
+          user: req.user!.name,
+          details: `Maintenance request approved. Switched state to Under Maintenance.`
+        }
+      });
+    }
+
+    if (status === 'Resolved' && ticket) {
       // Re-enable asset and restore health score
       const asset = await prisma.asset.findUnique({ where: { id: ticket.assetId } });
       const currentHealth = asset ? asset.healthScore : 80;
@@ -356,7 +391,7 @@ router.get('/audits', authenticateToken, async (req, res) => {
 });
 
 router.post('/audits', authenticateToken, requireRole(['Admin', 'AssetManager']), async (req: AuthenticatedRequest, res) => {
-  const { departmentName, location, auditors } = req.body;
+  const { departmentName, location, auditors, startDate, endDate } = req.body;
   if (!departmentName || !location) return res.status(400).json({ error: 'Department and location required' });
 
   try {
@@ -370,6 +405,8 @@ router.post('/audits', authenticateToken, requireRole(['Admin', 'AssetManager'])
       data: {
         departmentId: dept.id,
         location,
+        startDate: startDate ? new Date(startDate) : null,
+        endDate: endDate ? new Date(endDate) : null,
         auditors: JSON.stringify(auditors || [req.user!.name]),
         status: 'Open'
       }
@@ -452,6 +489,55 @@ router.post('/audits/:id/close', authenticateToken, requireRole(['Admin', 'Asset
     });
 
     return res.status(200).json(closedAudit);
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+// ==========================================
+// 6. RESOURCE RESCHEDULER
+// ==========================================
+router.put('/bookings/:id/reschedule', authenticateToken, async (req: AuthenticatedRequest, res) => {
+  const { id } = req.params;
+  const { start, end } = req.body;
+  if (!start || !end) return res.status(400).json({ error: 'Missing start and end date/times' });
+
+  const newStart = new Date(start);
+  const newEnd = new Date(end);
+
+  try {
+    const booking = await prisma.resourceBooking.findUnique({ where: { id } });
+    if (!booking) return res.status(404).json({ error: 'Booking not found' });
+
+    // Conflict/Overlap query excluding this specific booking
+    const overlap = await prisma.resourceBooking.findFirst({
+      where: {
+        id: { not: id },
+        resourceId: booking.resourceId,
+        status: { not: 'Cancelled' },
+        start: { lt: newEnd },
+        end: { gt: newStart }
+      },
+      include: { bookedBy: true }
+    });
+
+    if (overlap) {
+      return res.status(409).json({
+        conflict: true,
+        error: `Schedule Conflict: Booked by ${overlap.bookedBy.name} from ${overlap.start.toLocaleTimeString()} to ${overlap.end.toLocaleTimeString()}.`
+      });
+    }
+
+    const updated = await prisma.resourceBooking.update({
+      where: { id },
+      data: {
+        start: newStart,
+        end: newEnd,
+        status: 'Upcoming'
+      }
+    });
+
+    return res.status(200).json(updated);
   } catch (err: any) {
     return res.status(500).json({ error: err.message });
   }

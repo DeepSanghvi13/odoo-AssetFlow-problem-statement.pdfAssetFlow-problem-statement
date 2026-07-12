@@ -25,6 +25,7 @@ export default function DashboardView({ activeTab }: DashboardViewProps) {
   const assets = useAssetStore((state) => state.assets);
   const bookings = useAssetStore((state) => state.bookings);
   const tickets = useAssetStore((state) => state.maintenanceTickets);
+  const transfers = useAssetStore((state) => state.transfers);
   const widgets = useAssetStore((state) => state.widgets);
   const saveWidgetLayout = useAssetStore((state) => state.saveWidgetLayout);
   const addLog = useAssetStore((state) => state.addLog);
@@ -39,6 +40,19 @@ export default function DashboardView({ activeTab }: DashboardViewProps) {
   const available = assets.filter((a) => a.status === 'Available').length;
   const maintenance = assets.filter((a) => a.status === 'Under Maintenance').length;
   const lost = assets.filter((a) => a.status === 'Lost').length;
+
+  const todayStr = new Date().toISOString().split('T')[0];
+  const overdueAssets = assets.filter((a) => {
+    if (a.status !== 'Allocated' || !a.expectedReturnDate) return false;
+    return a.expectedReturnDate < todayStr;
+  });
+  const upcomingReturns = assets.filter((a) => {
+    if (a.status !== 'Allocated' || !a.expectedReturnDate) return false;
+    return a.expectedReturnDate >= todayStr;
+  });
+  const maintenanceToday = tickets.filter((t) => t.status !== 'Resolved').length;
+  const activeBookings = bookings.filter((b) => b.status !== 'Cancelled').length;
+  const pendingTransfers = transfers.filter((t) => t.status === 'Requested' || t.status === 'Dept Head Approved').length;
 
   // Pie chart categories count
   const pieData = Object.entries(
@@ -82,13 +96,14 @@ export default function DashboardView({ activeTab }: DashboardViewProps) {
     switch (id) {
       case 'kpi-summary':
         return (
-          <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
+          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
             {[
-              { label: 'Asset Fleet', val: totalAssets, color: 'text-blue-400 border-l-blue-500', desc: 'Total tracked digital tags' },
-              { label: 'Allocated Custody', val: allocated, color: 'text-emerald-400 border-l-emerald-500', desc: 'Active personnel deployment' },
-              { label: 'Ready Pool', val: available, color: 'text-cyan-400 border-l-cyan-500', desc: 'Available for checkout' },
-              { label: 'Defect Diagnostics', val: maintenance, color: 'text-orange-400 border-l-orange-500', desc: 'Under mechanical evaluation' },
-              { label: 'Discrepancy Audit', val: lost, color: 'text-red-400 border-l-red-500', desc: 'Missing or flagged lost' }
+              { label: 'Assets Available', val: available, color: 'text-cyan-400 border-l-cyan-500', desc: 'Ready pool for check out' },
+              { label: 'Assets Allocated', val: allocated, color: 'text-blue-400 border-l-blue-500', desc: 'Currently assigned' },
+              { label: 'Maintenance Today', val: maintenanceToday, color: 'text-orange-400 border-l-orange-500', desc: 'Active repair tickets' },
+              { label: 'Active Bookings', val: activeBookings, color: 'text-emerald-400 border-l-emerald-500', desc: 'Resource reservations' },
+              { label: 'Pending Transfers', val: pendingTransfers, color: 'text-purple-400 border-l-purple-500', desc: 'Awaiting clearance' },
+              { label: 'Upcoming Returns', val: upcomingReturns.length, color: 'text-indigo-400 border-l-indigo-500', desc: 'Upcoming return targets' }
             ].map((kpi, kIdx) => (
               <div key={kIdx} className={`p-3 bg-slate-900/40 rounded-xl border-l-2 ${kpi.color} flex flex-col justify-between border border-white/5`}>
                 <span className="text-[10px] text-slate-500 uppercase tracking-widest block">{kpi.label}</span>
@@ -206,6 +221,32 @@ export default function DashboardView({ activeTab }: DashboardViewProps) {
             </button>
           </div>
         </div>
+
+        {/* Overdue Returns Alert Panel */}
+        {overdueAssets.length > 0 && (
+          <div className="glass-panel border border-red-500/20 p-4 bg-red-950/15 backdrop-blur-xl flex flex-col space-y-2">
+            <div className="flex items-start space-x-3">
+              <AlertTriangle className="w-5 h-5 text-red-400 shrink-0 mt-0.5 animate-pulse" />
+              <div>
+                <h4 className="text-xs font-bold text-red-400 uppercase tracking-wider digital-font">OVERDUE ASSET CUSTODY WARNING</h4>
+                <p className="text-xs text-slate-300 mt-0.5">
+                  The following assets have exceeded their Expected Return Date. Operational clearance is required.
+                </p>
+              </div>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 pt-2">
+              {overdueAssets.map((asset) => (
+                <div key={asset.id} className="p-2.5 bg-slate-950/50 border border-red-500/10 rounded-lg flex justify-between items-center text-xs">
+                  <div>
+                    <span className="font-bold text-slate-200 block">{asset.name} [{asset.id}]</span>
+                    <span className="text-[10px] text-slate-500 block">Expected: {asset.expectedReturnDate}</span>
+                  </div>
+                  <span className="px-1.5 py-0.5 bg-red-500/20 text-red-400 font-extrabold uppercase rounded text-[9px]">OVERDUE</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* Dynamic Drag Layout Matrix */}
         <div className="grid grid-cols-12 gap-6">

@@ -17,6 +17,7 @@ export default function AssetPassport({ selectedAssetId, onClose }: AssetPasspor
   const updateAssetStatus = useAssetStore((state) => state.updateAssetStatus);
   const requestTransfer = useAssetStore((state) => state.requestTransfer);
   const allocateAsset = useAssetStore((state) => state.allocateAsset);
+  const returnAsset = useAssetStore((state) => state.returnAsset);
   const addMaintenanceTicket = useAssetStore((state) => state.addMaintenanceTicket);
 
   const [activeAssetId, setActiveAssetId] = useState(selectedAssetId || assets[0]?.id);

@@ -40,6 +40,7 @@ export interface Asset {
   department: string;
   status: 'Available' | 'Allocated' | 'Reserved' | 'Under Maintenance' | 'Lost' | 'Retired' | 'Disposed';
   currentHolderId?: string;
+  expectedReturnDate?: string;
   isShared: boolean;
   gps?: { lat: number; lng: number };
   photo?: string;
@@ -85,6 +86,8 @@ export interface AuditCycle {
   id: string;
   department: string;
   location: string;
+  startDate?: string;
+  endDate?: string;
   date: string;
   auditors: string[];
   checklist: Record<string, 'Verified' | 'Missing' | 'Damaged' | 'Unchecked'>;
@@ -152,15 +155,17 @@ interface AssetStoreState {
   addCategory: (name: string, fields: { name: string; type: 'text' | 'number' | 'date' }[]) => void;
   addAsset: (asset: Omit<Asset, 'id' | 'tag' | 'timeline' | 'healthScore'>) => void;
   updateAssetStatus: (id: string, status: Asset['status']) => void;
-  allocateAsset: (assetId: string, employeeId: string, expectedReturn: string) => { success: boolean; message?: string };
+  allocateAsset: (assetId: string, employeeId: string, expectedReturn: string, departmentId?: string) => { success: boolean; message?: string };
+  returnAsset: (assetId: string, condition: Asset['condition'], checkInNotes: string) => void;
   requestTransfer: (assetId: string, targetEmployeeId: string, targetDept: string) => void;
   approveTransfer: (id: string) => void;
   rejectTransfer: (id: string) => void;
   addBooking: (booking: Omit<ResourceBooking, 'id' | 'status'>) => { success: boolean; error?: string };
   cancelBooking: (id: string) => void;
+  rescheduleBooking: (id: string, start: string, end: string) => { success: boolean; error?: string };
   addMaintenanceTicket: (assetId: string, issue: string, priority: 'Low' | 'Medium' | 'High') => void;
   updateMaintenanceStatus: (id: string, status: MaintenanceTicket['status'], technician?: string) => void;
-  createAudit: (dept: string, location: string, auditors: string[], assetIds: string[]) => void;
+  createAudit: (dept: string, location: string, auditors: string[], assetIds: string[], startDate?: string, endDate?: string) => void;
   updateAuditChecklist: (auditId: string, assetId: string, status: 'Verified' | 'Missing' | 'Damaged') => void;
   closeAudit: (auditId: string) => void;
   toggleEmergencyMode: () => void;
@@ -381,6 +386,7 @@ export const useAssetStore = create<AssetStoreState>()(
               category: a.category?.name || 'Electronics',
               department: a.department?.name || 'Engineering',
               currentHolderId: a.currentHolderId || undefined,
+              expectedReturnDate: a.expectedReturnDate ? a.expectedReturnDate.split('T')[0] : undefined,
               specifications: typeof a.specifications === 'string' ? JSON.parse(a.specifications) : a.specifications
             }));
             set({ assets: formattedAssets });
@@ -423,6 +429,8 @@ export const useAssetStore = create<AssetStoreState>()(
                 id: aud.id,
                 department: aud.department?.name || 'Operations',
                 location: aud.location,
+                startDate: aud.startDate ? aud.startDate.split('T')[0] : undefined,
+                endDate: aud.endDate ? aud.endDate.split('T')[0] : undefined,
                 date: aud.date.split('T')[0],
                 auditors: aud.auditors,
                 checklist: checklistMap,
@@ -442,7 +450,7 @@ export const useAssetStore = create<AssetStoreState>()(
         if (token) {
           fetch('http://localhost:5000/api/auth/promote', {
             method: 'POST',
-            headers: { 
+            headers: {
               'Content-Type': 'application/json',
               'Authorization': `Bearer ${token}`
             },
@@ -465,7 +473,7 @@ export const useAssetStore = create<AssetStoreState>()(
         if (token) {
           fetch('http://localhost:5000/api/auth/deactivate', {
             method: 'POST',
-            headers: { 
+            headers: {
               'Content-Type': 'application/json',
               'Authorization': `Bearer ${token}`
             },
@@ -540,7 +548,7 @@ export const useAssetStore = create<AssetStoreState>()(
 
       addAsset: (assetData) => {
         const assetId = `AF-${Math.floor(100 + Math.random() * 900)}`;
-        const tag = `AF-${assetData.category.slice(0,2).toUpperCase()}-${assetId.split('-')[1]}`;
+        const tag = `AF-${assetData.category.slice(0, 2).toUpperCase()}-${assetId.split('-')[1]}`;
         const newAsset: Asset = {
           ...assetData,
           id: assetId,
@@ -596,27 +604,30 @@ export const useAssetStore = create<AssetStoreState>()(
           assets: state.assets.map((asset) =>
             asset.id === id
               ? {
-                  ...asset,
-                  status,
-                  timeline: [...asset.timeline, { action: status, date: new Date().toISOString().split('T')[0], user: get().currentUser.name, details: `Status updated to ${status}` }]
-                }
+                ...asset,
+                status,
+                timeline: [...asset.timeline, { action: status, date: new Date().toISOString().split('T')[0], user: get().currentUser.name, details: `Status updated to ${status}` }]
+              }
               : asset
           )
         }));
       },
 
-      allocateAsset: (assetId: string, employeeId: string, expectedReturn: string) => {
+      allocateAsset: (assetId: string, employeeId: string, expectedReturn: string, departmentId?: string) => {
         const asset = get().assets.find((a) => a.id === assetId);
-        const emp = get().employees.find((e) => e.id === employeeId);
-
         if (!asset) return { success: false, message: 'Asset not found.' };
-        if (!emp) return { success: false, message: 'Employee not found.' };
+
+        const emp = employeeId ? get().employees.find((e) => e.id === employeeId) : null;
+        const dept = departmentId ? get().departments.find((d) => d.id === departmentId) : null;
+
+        if (!emp && !dept) return { success: false, message: 'Employee or Department target is required.' };
 
         if (asset.status === 'Allocated') {
-          const currentHolder = get().employees.find((e) => e.id === asset.currentHolderId);
+          const currentHolder = asset.currentHolderId ? get().employees.find((e) => e.id === asset.currentHolderId) : null;
+          const holderName = currentHolder ? currentHolder.name : `Department: ${asset.department}`;
           return {
             success: false,
-            message: `Conflict Detected: Asset is currently allocated to ${currentHolder?.name || 'someone else'} in department ${asset.department}.`
+            message: `Conflict Detected: Asset is currently allocated to ${holderName}.`
           };
         }
 
@@ -628,7 +639,7 @@ export const useAssetStore = create<AssetStoreState>()(
               'Content-Type': 'application/json',
               'Authorization': `Bearer ${token}`
             },
-            body: JSON.stringify({ assetId, employeeId, expectedReturnDate: expectedReturn })
+            body: JSON.stringify({ assetId, employeeId: employeeId || undefined, departmentId: departmentId || undefined, expectedReturnDate: expectedReturn })
           }).catch(() => console.warn('Offline allocation cached'));
         }
 
@@ -636,21 +647,23 @@ export const useAssetStore = create<AssetStoreState>()(
           assets: state.assets.map((a) =>
             a.id === assetId
               ? {
-                  ...a,
-                  status: 'Allocated',
-                  currentHolderId: employeeId,
-                  department: emp.department,
-                  timeline: [
-                    ...a.timeline,
-                    { action: 'Allocated', date: new Date().toISOString().split('T')[0], user: get().currentUser.name, details: `Assigned to ${emp.name}. Return expected by ${expectedReturn}.` }
-                  ]
-                }
+                ...a,
+                status: 'Allocated',
+                currentHolderId: employeeId || undefined,
+                department: emp ? emp.department : (dept ? dept.name : a.department),
+                expectedReturnDate: expectedReturn,
+                timeline: [
+                  ...a.timeline,
+                  { action: 'Allocated', date: new Date().toISOString().split('T')[0], user: get().currentUser.name, details: `Assigned custody to ${emp ? emp.name : (dept ? `Department: ${dept.name}` : '')}. Return expected by ${expectedReturn}.` }
+                ]
+              }
               : a
           )
         }));
 
-        get().addLog('Asset Allocated', `Allocated ${asset.name} to ${emp.name}`);
-        get().addNotification('Asset Assigned', `${asset.name} has been assigned to ${emp.name}.`, 'success');
+        const targetName = emp ? emp.name : (dept ? `Department ${dept.name}` : '');
+        get().addLog('Asset Allocated', `Allocated ${asset.name} to ${targetName}`);
+        get().addNotification('Asset Assigned', `${asset.name} has been assigned to ${targetName}.`, 'success');
         return { success: true };
       },
 
@@ -720,15 +733,15 @@ export const useAssetStore = create<AssetStoreState>()(
             assets: state.assets.map((a) =>
               a.id === request.assetId
                 ? {
-                    ...a,
-                    department: request.targetDepartment,
-                    currentHolderId: request.targetEmployeeId,
-                    status: 'Allocated',
-                    timeline: [
-                      ...a.timeline,
-                      { action: 'Transferred', date: new Date().toISOString().split('T')[0], user: get().currentUser.name, details: `Transferred custody to ${targetEmp?.name} in ${request.targetDepartment}.` }
-                    ]
-                  }
+                  ...a,
+                  department: request.targetDepartment,
+                  currentHolderId: request.targetEmployeeId,
+                  status: 'Allocated',
+                  timeline: [
+                    ...a.timeline,
+                    { action: 'Transferred', date: new Date().toISOString().split('T')[0], user: get().currentUser.name, details: `Transferred custody to ${targetEmp?.name} in ${request.targetDepartment}.` }
+                  ]
+                }
                 : a
             )
           }));
@@ -844,10 +857,7 @@ export const useAssetStore = create<AssetStoreState>()(
         };
 
         set((state) => ({
-          maintenanceTickets: [...state.maintenanceTickets, newTicket],
-          assets: state.assets.map((a) =>
-            a.id === assetId ? { ...a, status: 'Under Maintenance' } : a
-          )
+          maintenanceTickets: [...state.maintenanceTickets, newTicket]
         }));
 
         const asset = get().assets.find((a) => a.id === assetId);
@@ -875,6 +885,16 @@ export const useAssetStore = create<AssetStoreState>()(
         }));
 
         const ticket = get().maintenanceTickets.find((t) => t.id === id);
+        if (status === 'Approved' && ticket) {
+          set((state) => ({
+            assets: state.assets.map((a) =>
+              a.id === ticket.assetId ? { ...a, status: 'Under Maintenance' } : a
+            )
+          }));
+          const asset = get().assets.find((a) => a.id === ticket.assetId);
+          get().addLog('Repair Approved', `Asset ${asset?.name} marked Under Maintenance on approval.`);
+        }
+
         if (status === 'Resolved' && ticket) {
           set((state) => ({
             assets: state.assets.map((a) =>
@@ -887,7 +907,83 @@ export const useAssetStore = create<AssetStoreState>()(
         }
       },
 
-      createAudit: (dept, location, auditors, assetIds) => {
+      returnAsset: (assetId, condition, checkInNotes) => {
+        const token = localStorage.getItem('accessToken');
+        if (token) {
+          fetch(`http://localhost:5000/api/assets/${assetId}/return`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': `Bearer ${token}`
+            },
+            body: JSON.stringify({ condition, checkInNotes })
+          }).catch(() => console.warn('Offline return cached'));
+        }
+
+        set((state) => ({
+          assets: state.assets.map((a) =>
+            a.id === assetId
+              ? {
+                ...a,
+                status: 'Available',
+                currentHolderId: undefined,
+                expectedReturnDate: undefined,
+                condition,
+                timeline: [
+                  ...a.timeline,
+                  { action: 'Returned', date: new Date().toISOString().split('T')[0], user: get().currentUser.name, details: `Returned to pool. Condition: ${condition}. Notes: ${checkInNotes}` }
+                ]
+              }
+              : a
+          )
+        }));
+
+        const asset = get().assets.find((a) => a.id === assetId);
+        get().addLog('Asset Returned', `Returned ${asset?.name} to pool. Condition: ${condition}`);
+        get().addNotification('Asset Returned', `${asset?.name} has been returned.`, 'success');
+      },
+
+      rescheduleBooking: (id, start, end) => {
+        const token = localStorage.getItem('accessToken');
+        if (token) {
+          fetch(`http://localhost:5000/api/workflow/bookings/${id}/reschedule`, {
+            method: 'PUT',
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': `Bearer ${token}`
+            },
+            body: JSON.stringify({ start, end })
+          }).catch(() => console.warn('Offline reschedule cached'));
+        }
+
+        const booking = get().bookings.find((b) => b.id === id);
+        if (!booking) return { success: false, error: 'Booking not found' };
+
+        const conflict = get().bookings.find((b) => {
+          if (b.id === id || b.resourceId !== booking.resourceId || b.status === 'Cancelled') return false;
+          const bStart = new Date(b.start).getTime();
+          const bEnd = new Date(b.end).getTime();
+          const newStart = new Date(start).getTime();
+          const newEnd = new Date(end).getTime();
+          return (newStart < bEnd && newEnd > bStart);
+        });
+
+        if (conflict) {
+          return { success: false, error: `Overlap detected. Booked by ${conflict.bookedBy}.` };
+        }
+
+        set((state) => ({
+          bookings: state.bookings.map((b) =>
+            b.id === id ? { ...b, start, end, status: 'Upcoming' } : b
+          )
+        }));
+
+        get().addLog('Booking Rescheduled', `Rescheduled ${booking.resourceName} to ${start} -> ${end}`);
+        get().addNotification('Booking Rescheduled', `${booking.resourceName} is rescheduled.`, 'success');
+        return { success: true };
+      },
+
+      createAudit: (dept, location, auditors, assetIds, startDate, endDate) => {
         const token = localStorage.getItem('accessToken');
         if (token) {
           fetch('http://localhost:5000/api/workflow/audits', {
@@ -896,7 +992,7 @@ export const useAssetStore = create<AssetStoreState>()(
               'Content-Type': 'application/json',
               'Authorization': `Bearer ${token}`
             },
-            body: JSON.stringify({ departmentName: dept, location, auditors })
+            body: JSON.stringify({ departmentName: dept, location, auditors, startDate, endDate })
           }).catch(() => console.warn('Offline audit creation cached'));
         }
 
@@ -909,6 +1005,8 @@ export const useAssetStore = create<AssetStoreState>()(
           id: `aud-${Date.now()}`,
           department: dept,
           location,
+          startDate,
+          endDate,
           date: new Date().toISOString().split('T')[0],
           auditors,
           checklist,
