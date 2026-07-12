@@ -182,4 +182,44 @@ router.delete('/:id', auth_1.authenticateToken, (0, auth_1.requireRole)(['Admin'
         return res.status(500).json({ error: err.message });
     }
 });
+// 6. RETURN ASSET (All authenticated roles)
+router.post('/:id/return', auth_1.authenticateToken, async (req, res) => {
+    const { id } = req.params;
+    const { condition, checkInNotes } = req.body;
+    try {
+        const asset = await prisma_1.default.asset.findUnique({ where: { id } });
+        if (!asset)
+            return res.status(404).json({ error: 'Asset not found' });
+        const updated = await prisma_1.default.asset.update({
+            where: { id },
+            data: {
+                status: 'Available',
+                currentHolderId: null,
+                expectedReturnDate: null,
+                condition: condition || asset.condition
+            }
+        });
+        await prisma_1.default.assetTimeline.create({
+            data: {
+                assetId: id,
+                action: 'Returned',
+                user: req.user.name,
+                details: `Returned to pool. Condition: ${condition || asset.condition}. Notes: ${checkInNotes || 'None'}`
+            }
+        });
+        await prisma_1.default.activityLog.create({
+            data: {
+                userId: req.user.id,
+                action: 'Asset Returned',
+                time: new Date().toLocaleTimeString(),
+                ip: req.ip || '127.0.0.1',
+                details: `Returned asset ${asset.name} [${id}]. Notes: ${checkInNotes || 'None'}`
+            }
+        });
+        return res.status(200).json(updated);
+    }
+    catch (err) {
+        return res.status(500).json({ error: err.message });
+    }
+});
 exports.default = router;

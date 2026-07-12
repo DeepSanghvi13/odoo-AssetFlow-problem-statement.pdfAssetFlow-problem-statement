@@ -201,7 +201,7 @@ export default function AssetPassport({ selectedAssetId, onClose }: AssetPasspor
     { subject: 'Age Limit', A: Math.max(20, 100 - (new Date().getFullYear() - new Date(asset.purchaseDate).getFullYear()) * 15), fullMark: 100 },
     { subject: 'Condition', A: asset.condition === 'Excellent' ? 100 : asset.condition === 'Good' ? 80 : asset.condition === 'Needs Maintenance' ? 50 : 20, fullMark: 100 },
     { subject: 'Use Cycles', A: 90, fullMark: 100 },
-    { subject: 'Maintenance', A: Math.max(30, 100 - asset.timeline.filter((t) => t.action === 'Maintenance').length * 20), fullMark: 100 }
+    { subject: 'Maintenance', A: Math.max(30, 100 - (asset.timeline || []).filter((t) => t.action === 'Maintenance').length * 20), fullMark: 100 }
   ];
 
   return (
